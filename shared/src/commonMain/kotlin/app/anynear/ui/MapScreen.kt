@@ -214,6 +214,19 @@ internal fun MapScreen(
     val asked by controller.mapCircle.collectAsState()
     LaunchedEffect(asked.second) { if (asked.second != 0L) filter = asked.first }
     var selected by remember { mutableStateOf<String?>(null) }
+    // Opened from a person's page: the map goes to the person and says what it shares.
+    val askedPerson by controller.mapPerson.collectAsState()
+    var shownPerson by rememberSaveable { mutableStateOf(0L) }
+    LaunchedEffect(askedPerson.second) {
+        val peer = askedPerson.first
+        if (peer == null || askedPerson.second == shownPerson) return@LaunchedEffect
+        shownPerson = askedPerson.second
+        filter = null
+        val now = Clock.System.now().toEpochMilliseconds()
+        people.firstOrNull { it.peer == peer }?.deviceId?.let { places[it] }?.takeIf { it.untilMillis !in 1..now }?.place
+            ?.let { camera.fitPlaces(listOf(it.latitude to it.longitude)) }
+        selected = peer
+    }
     // A coloured district tapped (ADR 0121 §7): where, so that the bubble with its warnings moves with the map.
     var warningSpot by remember { mutableStateOf<WarningSpot?>(null) }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -484,6 +497,12 @@ internal fun MapScreen(
                         Text(mt.guideNoOwn, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
                     }
                     AppRow(title = mt.showAll, icon = AppIcons.Karte, onClick = { camera.fitPlaces(listOfNotNull(f.latitude to f.longitude, own?.let { it.latitude to it.longitude })) })
+                    var noMapsApp by remember(f) { mutableStateOf(false) }
+                    AppRow(
+                        title = mt.openInMaps, subtitle = mt.openInMapsFailed.takeIf { noMapsApp }, icon = AppIcons.Teilen,
+                        onClick = { noMapsApp = !openInMaps(f.latitude, f.longitude, f.label) },
+                    )
+                    f.conversation?.let { c -> AppRow(title = mt.backToChat, icon = AppIcons.Nachrichten, onClick = { onOpenChat(c) }) }
                     AppRow(title = mt.closeFocus, icon = AppIcons.Schliessen, onClick = { controller.showOnMap(null) })
                 }
             }
@@ -1174,6 +1193,7 @@ internal fun ShareMyPlaceDialog(controller: AppController, conversation: Convers
                         // The own map leads to the destination.
                         to?.let { controller.showOnMap(AppController.MapFocus(it.latitude, it.longitude, it.label)) }
                         sharer.sync()
+                        controller.sendPlaceForSharing(conversation)
                     }
                     onDismiss()
                 }

@@ -127,6 +127,11 @@ interface MapTexts {
     fun spotFrom(time: String): String
     fun guideToPlace(name: String): String
     val closeFocus: String
+    val openInMaps: String
+    val openInMapsFailed: String
+    val backToChat: String
+    val showPersonOnMap: String
+    val sharingMenu: String
     val shareMine: String
     val shareMineText: String
     val shareMineWarn: String
@@ -392,6 +397,11 @@ internal object MapTextsDe : MapTexts {
     override fun spotFrom(time: String) = "Stand $time"
     override fun guideToPlace(name: String) = "Zu „$name“ führen"
     override val closeFocus = "Ziel schließen"
+    override val openInMaps = "In Karten-App öffnen"
+    override val openInMapsFailed = "Auf diesem Handy gibt es keine Karten-App."
+    override val backToChat = "Zurück zum Gespräch"
+    override val showPersonOnMap = "Auf der Karte zeigen"
+    override val sharingMenu = "Standortfreigabe"
     override val shareMine = "Meinen Standort teilen"
     override val shareMineText = "Alle in diesem Gespräch sehen für die gewählte Zeit, wo genau du bist. Danach endet es von selbst."
     override val shareMineWarn = "Warnen, wenn ich mich nicht melde"
@@ -657,6 +667,11 @@ internal object MapTextsEn : MapTexts {
     override fun spotFrom(time: String) = "As of $time"
     override fun guideToPlace(name: String) = "Guide me to “$name”"
     override val closeFocus = "Close destination"
+    override val openInMaps = "Open in maps app"
+    override val openInMapsFailed = "There is no maps app on this phone."
+    override val backToChat = "Back to the conversation"
+    override val showPersonOnMap = "Show on the map"
+    override val sharingMenu = "Location sharing"
     override val shareMine = "Share my location"
     override val shareMineText = "Everyone in this conversation sees exactly where you are for the chosen time. Then it ends by itself."
     override val shareMineWarn = "Warn if I don't check in"

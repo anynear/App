@@ -126,6 +126,10 @@ internal fun PersonDetailScreen(
         // „Freigaben“ (ADR 0123 §7): the sharing of the place, SOS in both directions and what is open, each to end here;
         // below it what this person sees of my location (ADR 0121 §13).
         person?.deviceId?.let { id ->
+            // Straight to where the person is on the map, or to what the map says instead.
+            if (controller.placeSharer != null) {
+                AppButton(texts.map.showPersonOnMap, { controller.showPersonOnMap(peer) }, Modifier.fillMaxWidth(), kind = ButtonKind.Quiet, icon = AppIcons.Karte)
+            }
             PersonSharingsSection(controller, id, name)
             LocationLevelRow(controller, name, personId = id, personCircles = person.circleIds.filter { it != app.anynear.people.MemberDirectory.DIRECT_CONTACTS })
         }

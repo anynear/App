@@ -599,6 +599,18 @@ internal fun ChatScreen(
                                 picker.pickFiles()
                             },
                         )
+                        // Only if there is a picture in the clipboard right now; it is only read on tapping.
+                        if (remember(attachMenu) { attachMenu && clipboardHasImage() }) {
+                            DropdownMenuItem(
+                                text = { Text(texts.chat.pasteImage) },
+                                leadingIcon = { Icon(AppIcons.Kopieren, contentDescription = null) },
+                                onClick = {
+                                    attachMenu = false
+                                    scope.launch { addPicked(true, clipboardImages()) }
+                                },
+                            )
+                        }
+                        androidx.compose.material3.HorizontalDivider()
                         // A place for everyone in the conversation, and the question where the others are (ADR 0121 §8).
                         DropdownMenuItem(
                             text = { Text(texts.map.shareMine) },
@@ -642,22 +654,15 @@ internal fun ChatScreen(
                             },
                         )
                         // With one person who has anynear (ADR 0123 §2): both see each other for good, once both agreed.
-                        if (conversation is Conversation.Direct && controller.locationSharing != null && controller.findPerson(conversation.peer)?.deviceId != null) DropdownMenuItem(
-                            text = { Text(texts.map.mutualStart) },
-                            leadingIcon = { Icon(AppIcons.Karte, contentDescription = null) },
-                            onClick = {
-                                attachMenu = false
-                                askingMutual = true
-                            },
-                        )
-                        // Only if there is a picture in the clipboard right now; it is only read on tapping.
-                        if (remember(attachMenu) { attachMenu && clipboardHasImage() }) {
+                        if (conversation is Conversation.Direct && controller.locationSharing != null && controller.findPerson(conversation.peer)?.deviceId != null) {
+                            // Lasting, unlike everything above: set apart and named as what it is (15.12.2026).
+                            androidx.compose.material3.HorizontalDivider()
                             DropdownMenuItem(
-                                text = { Text(texts.chat.pasteImage) },
-                                leadingIcon = { Icon(AppIcons.Kopieren, contentDescription = null) },
+                                text = { Text(texts.map.sharingMenu) },
+                                leadingIcon = { Icon(AppIcons.Karte, contentDescription = null) },
                                 onClick = {
                                     attachMenu = false
-                                    scope.launch { addPicked(true, clipboardImages()) }
+                                    askingMutual = true
                                 },
                             )
                         }
@@ -1459,7 +1464,7 @@ private fun SpotCard(controller: AppController, message: ChatMessage, spot: app.
         val lat = spot.latitude
         val lon = spot.longitude
         if (lat != null && lon != null) {
-            val focus = AppController.MapFocus(lat, lon, if (spot.kind == app.anynear.mesh.ChatSpot.MEET) spot.label ?: mt.spotMeet else spot.label?.takeIf { arrived } ?: title, message.fromPeer.takeIf { spot.kind == app.anynear.mesh.ChatSpot.HERE })
+            val focus = AppController.MapFocus(lat, lon, if (spot.kind == app.anynear.mesh.ChatSpot.MEET) spot.label ?: mt.spotMeet else spot.label?.takeIf { arrived } ?: title, message.fromPeer.takeIf { spot.kind == app.anynear.mesh.ChatSpot.HERE }, message.conversation)
             if (arrived) {
                 spot.label?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = color) }
                 // Over and done: the cut-out steps back.

@@ -1,12 +1,15 @@
 package app.anynear.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import app.anynear.app.AppController
 import app.anynear.attachments.Attachment
@@ -78,6 +82,27 @@ internal class VoicePlayback(private val player: VoicePlayer) {
         return true
     }
 
+    /**
+     * Jumps to [millis] in the recording [key]: playing goes on from there, paused or not started it waits there for
+     * the next tap on play. `false` if [bytes] cannot be played.
+     */
+    fun seek(key: String, bytes: ByteArray, millis: Long): Boolean {
+        if (current == key && playing) {
+            if (!player.play(bytes, millis)) {
+                current = null
+                playing = false
+                return false
+            }
+        } else if (current != key) {
+            // Another recording was playing or waiting: this one takes its place.
+            player.pause()
+            playing = false
+            current = key
+        }
+        positionMillis = millis
+        return true
+    }
+
     /** Keeps the position up to date and notes the end; runs as long as the chat is open. */
     suspend fun follow() {
         while (true) {
@@ -101,6 +126,12 @@ internal class VoicePlayback(private val player: VoicePlayer) {
 
     fun release() = player.release()
 }
+
+/** Where a touch at [fraction] of the bar leads in a recording of [durationMillis]: never quite to the end, so that something is heard. */
+internal fun seekTarget(fraction: Float, durationMillis: Long): Long =
+    (fraction.coerceIn(0f, 1f) * durationMillis).toLong().coerceIn(0, (durationMillis - SEEK_END_MILLIS).coerceAtLeast(0))
+
+private const val SEEK_END_MILLIS = 300L
 
 internal val LocalVoicePlayback = compositionLocalOf<VoicePlayback?> { null }
 
@@ -153,16 +184,32 @@ private fun VoiceRow(
                 contentDescription = if (playing) texts.chat.pause else texts.chat.play,
             )
         }
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            LinearProgressIndicator(
-                progress = { if (durationMillis > 0) (position.toFloat() / durationMillis).coerceIn(0f, 1f) else 0f },
-                modifier = Modifier.fillMaxWidth(),
-            )
+        Column(Modifier.weight(1f).padding(top = 2.dp, bottom = 8.dp)) {
+            // Tap or drag on the bar: listen again from there, at the very left from the start.
+            val seek: (Float, Int) -> Unit = { x, width ->
+                if (available && durationMillis > 0 && width > 0) {
+                    val to = seekTarget(x / width, durationMillis)
+                    scope.launch {
+                        val bytes = load()
+                        if (bytes == null || !playback.seek(key, bytes, to)) onError(texts.chat.voiceCantPlay)
+                    }
+                }
+            }
+            Box(
+                Modifier.fillMaxWidth().height(24.dp)
+                    .pointerInput(key, available, durationMillis) { detectTapGestures { seek(it.x, size.width) } }
+                    .pointerInput(key, available, durationMillis) { detectHorizontalDragGestures { change, _ -> seek(change.position.x, size.width) } },
+                contentAlignment = Alignment.Center,
+            ) {
+                LinearProgressIndicator(
+                    progress = { if (durationMillis > 0) (position.toFloat() / durationMillis).coerceIn(0f, 1f) else 0f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Text(
                 status ?: if (active && position > 0) "${formatDuration(position)} / ${formatDuration(durationMillis)}" else formatDuration(durationMillis),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
             )
         }
     }

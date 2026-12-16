@@ -6,8 +6,10 @@ import kotlin.coroutines.resume
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -47,32 +49,62 @@ internal class IosApproximateLocation(private val openSettings: () -> Unit) : NS
     private var sharing = false
     private var watching = false
 
+    // What iOS said last. Asking iOS itself waits for its location service, and when that did not answer the main
+    // thread stood still until iOS ended the app (0.9.0-pre.10058). So the answers are kept here: the permission
+    // comes with [locationManagerDidChangeAuthorization], which iOS also calls once right after the manager is made.
+    private var status = kCLAuthorizationStatusNotDetermined
+    private var services = true
+    private var checkingServices = false
+
     // Everything [refresh] and the delegate touch is declared above this block: a property declared below it does not
     // exist yet while `init` runs, and the app crashed at the start on that (0.9.0-pre.10042).
     init {
         manager.delegate = this
         manager.desiredAccuracy = kCLLocationAccuracyReduced
-        refresh()
+        checkServices()
     }
 
+    /** Only from a callback of iOS: there the manager has the answer at hand and does not wait for it. */
     private fun refresh() {
+        val was = isAllowed()
+        status = manager.authorizationStatus
         allowed.value = isAllowed()
         precise.value = isAllowed() && manager.accuracyAuthorization == CLAccuracyAuthorization.CLAccuracyAuthorizationFullAccuracy
-        always.value = manager.authorizationStatus == kCLAuthorizationStatusAuthorizedAlways
+        always.value = status == kCLAuthorizationStatusAuthorizedAlways
+        // Sharing asked for before iOS had told the permission (right after the start) begins now.
+        if (sharing && !was && isAllowed()) startSharing()
+        checkServices()
     }
 
-    private fun isAllowed(): Boolean = manager.authorizationStatus.let {
-        it == kCLAuthorizationStatusAuthorizedWhenInUse || it == kCLAuthorizationStatusAuthorizedAlways
+    private fun isAllowed(): Boolean = status == kCLAuthorizationStatusAuthorizedWhenInUse || status == kCLAuthorizationStatusAuthorizedAlways
+
+    /**
+     * Location services of the whole iPhone (Settings → Privacy → Location Services), as last seen; looks again in
+     * the background. Until the first answer they count as on.
+     */
+    fun servicesOn(): Boolean {
+        checkServices()
+        return services
     }
 
-    /** Location services of the whole iPhone (Settings → Privacy → Location Services). */
-    fun servicesOn(): Boolean = CLLocationManager.locationServicesEnabled()
+    // Apple: `locationServicesEnabled` can block, never on the main thread.
+    private fun checkServices() {
+        if (checkingServices) return
+        checkingServices = true
+        CoroutineScope(Dispatchers.Default).launch {
+            val on = CLLocationManager.locationServicesEnabled()
+            withContext(Dispatchers.Main) {
+                services = on
+                checkingServices = false
+            }
+        }
+    }
 
     /** Not asked yet: iOS asks. Denied: iOS never asks again, then the app's settings. */
     fun request() {
-        when (manager.authorizationStatus) {
+        when (status) {
             kCLAuthorizationStatusNotDetermined -> manager.requestWhenInUseAuthorization()
-            kCLAuthorizationStatusAuthorizedWhenInUse, kCLAuthorizationStatusAuthorizedAlways -> refresh()
+            kCLAuthorizationStatusAuthorizedWhenInUse, kCLAuthorizationStatusAuthorizedAlways -> Unit
             else -> openSettings()
         }
     }
@@ -83,7 +115,7 @@ internal class IosApproximateLocation(private val openSettings: () -> Unit) : NS
      * Info.plist); for good it is the switch „Genauer Standort“ in the app's settings. Denied: the settings.
      */
     fun requestPrecise() {
-        when (manager.authorizationStatus) {
+        when (status) {
             kCLAuthorizationStatusNotDetermined -> manager.requestWhenInUseAuthorization()
             kCLAuthorizationStatusAuthorizedWhenInUse, kCLAuthorizationStatusAuthorizedAlways ->
                 if (precise.value) refresh() else manager.requestTemporaryFullAccuracyAuthorizationWithPurposeKey("Share") { refresh() }
@@ -145,8 +177,8 @@ internal class IosApproximateLocation(private val openSettings: () -> Unit) : NS
     }
 
     fun requestAlways() {
-        when (manager.authorizationStatus) {
-            kCLAuthorizationStatusAuthorizedAlways -> refresh()
+        when (status) {
+            kCLAuthorizationStatusAuthorizedAlways -> Unit
             kCLAuthorizationStatusAuthorizedWhenInUse, kCLAuthorizationStatusNotDetermined -> manager.requestAlwaysAuthorization()
             else -> openSettings()
         }
@@ -161,16 +193,20 @@ internal class IosApproximateLocation(private val openSettings: () -> Unit) : NS
         if (on == sharing) return
         sharing = on
         if (on && isAllowed()) {
-            manager.allowsBackgroundLocationUpdates = true
-            manager.pausesLocationUpdatesAutomatically = false
-            manager.showsBackgroundLocationIndicator = true
-            manager.desiredAccuracy = kCLLocationAccuracyBest
-            manager.distanceFilter = 30.0
-            manager.startUpdatingLocation()
+            startSharing()
         } else {
             manager.stopUpdatingLocation()
             manager.allowsBackgroundLocationUpdates = false
         }
+    }
+
+    private fun startSharing() {
+        manager.allowsBackgroundLocationUpdates = true
+        manager.pausesLocationUpdatesAutomatically = false
+        manager.showsBackgroundLocationIndicator = true
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.distanceFilter = 30.0
+        manager.startUpdatingLocation()
     }
 
     override fun locationManager(manager: CLLocationManager, didFailWithError: NSError) {
