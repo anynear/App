@@ -12,8 +12,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import platform.AVFAudio.AVAudioPlayer
 import platform.AVFAudio.AVAudioRecorder
 import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionCategoryOptionAllowBluetooth
 import platform.AVFAudio.AVAudioSessionCategoryOptionDefaultToSpeaker
 import platform.AVFAudio.AVAudioSessionCategoryPlayAndRecord
+import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVAudioSessionRecordPermissionGranted
 import platform.AVFAudio.AVEncoderBitRateKey
 import platform.AVFAudio.AVFormatIDKey
@@ -39,12 +41,28 @@ import kotlin.coroutines.resume
 /** Shorter is an accidental tap. */
 private const val MIN_MILLIS = 500L
 
-/** Recording and playback share one session; the speaker instead of the earpiece. */
+/**
+ * The session for recording: the speaker instead of the earpiece, and a Bluetooth headset if one is connected.
+ * Playback has its own ([activatePlayback]).
+ */
 @OptIn(ExperimentalForeignApi::class)
 private fun activateSession(): Boolean {
     val session = AVAudioSession.sharedInstance()
-    return session.setCategory(AVAudioSessionCategoryPlayAndRecord, withOptions = AVAudioSessionCategoryOptionDefaultToSpeaker, error = null) &&
-        session.setActive(true, error = null)
+    return session.setCategory(
+        AVAudioSessionCategoryPlayAndRecord,
+        withOptions = AVAudioSessionCategoryOptionDefaultToSpeaker or AVAudioSessionCategoryOptionAllowBluetooth,
+        error = null,
+    ) && session.setActive(true, error = null)
+}
+
+/**
+ * The session for listening only: iOS then picks the output itself, headphones by cable or Bluetooth if there are any,
+ * else the speaker. With the recording session Bluetooth headphones stayed silent and the speaker played (14.12.2026).
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun activatePlayback(): Boolean {
+    val session = AVAudioSession.sharedInstance()
+    return session.setCategory(AVAudioSessionCategoryPlayback, error = null) && session.setActive(true, error = null)
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -130,7 +148,7 @@ private class IosVoicePlayer : VoicePlayer {
                 source = bytes
             }
         }
-        if (!activateSession() || !p.prepareToPlay()) return false.also { release() }
+        if (!activatePlayback() || !p.prepareToPlay()) return false.also { release() }
         p.currentTime = if (fromMillis / 1000.0 < p.duration) fromMillis / 1000.0 else 0.0
         return p.play()
     }

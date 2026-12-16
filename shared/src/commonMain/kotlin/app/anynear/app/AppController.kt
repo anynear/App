@@ -310,7 +310,16 @@ class AppController(
     )
 
     /** A place the map shall show and lead to (ADR 0121 §8): set by a card in a chat, read by the tab „Karte“. */
-    data class MapFocus(val latitude: Double, val longitude: Double, val label: String, val peer: String? = null)
+    data class MapFocus(
+        val latitude: Double,
+        val longitude: Double,
+        val label: String,
+        val peer: String? = null,
+        /** The conversation whose card asked, so that the map leads back there. */
+        val conversation: Conversation? = null,
+        /** When it was asked: a second tap on the same card is a new request. */
+        val askedMillis: Long = 0,
+    )
 
     private val _mapFocus = MutableStateFlow<MapFocus?>(null)
     val mapFocus: StateFlow<MapFocus?> = _mapFocus.asStateFlow()
@@ -330,7 +339,16 @@ class AppController(
     }
 
     fun showOnMap(focus: MapFocus?) {
-        _mapFocus.value = focus
+        _mapFocus.value = focus?.copy(askedMillis = nowMillis())
+    }
+
+    /** The person the map shall show when it opens, asked from the person's page: its peer and when. */
+    private val _mapPerson = MutableStateFlow<Pair<String?, Long>>(null to 0L)
+    val mapPerson: StateFlow<Pair<String?, Long>> = _mapPerson.asStateFlow()
+
+    /** Opens the map at [peer]: where the person is, or why the map does not show it. */
+    fun showPersonOnMap(peer: String) {
+        _mapPerson.value = peer to nowMillis()
     }
 
     /** Why the own place could not be sent, so that the app says the right thing (ADR 0121 §8). */
@@ -365,6 +383,25 @@ class AppController(
             }
             if (!allowed) return PlaceSend.NotAllowed
         }
+        return sendPlaceNow(conversation, kind, label)
+    }
+
+    /**
+     * Sharing for a time started in [conversation]: the place where it starts goes into the chat as a card, so that
+     * the others see there that it runs and get to the map from it (15.12.2026). Asks nothing itself: the sharing
+     * asks for the permission, and the card follows once it is there.
+     */
+    fun sendPlaceForSharing(conversation: Conversation) {
+        val sharing = locationSharing ?: return
+        scope.launch {
+            if (!hooks.locationServicesOn()) return@launch
+            if (kotlinx.coroutines.withTimeoutOrNull(PLACE_PERMISSION_WAIT_MILLIS) { sharing.allowed.first { it } } != true) return@launch
+            sendPlaceNow(conversation, ChatSpot.HERE, null)
+        }
+    }
+
+    private suspend fun sendPlaceNow(conversation: Conversation, kind: Int, label: String?): PlaceSend {
+        val sharing = locationSharing ?: return PlaceSend.Failed
         val place = sharing.place() ?: return PlaceSend.Unknown
         val mt = app.anynear.i18n.texts.map
         val link = "https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}"

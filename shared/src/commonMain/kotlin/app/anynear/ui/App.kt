@@ -339,8 +339,9 @@ private fun MainScreen(controller: AppController) {
     // A card in a chat asks for the map (ADR 0121 §8): the tab opens with the place as destination.
     val mapFocus by controller.mapFocus.collectAsState()
     val mapCircle by controller.mapCircle.collectAsState()
-    LaunchedEffect(mapFocus, mapCircle.second) {
-        if (mapFocus != null || mapCircle.second != 0L) {
+    val mapPerson by controller.mapPerson.collectAsState()
+    LaunchedEffect(mapFocus, mapCircle.second, mapPerson.second) {
+        if (mapFocus != null || mapCircle.second != 0L || mapPerson.second != 0L) {
             tab = Tab.Map
             open = null
             openPublic = null
