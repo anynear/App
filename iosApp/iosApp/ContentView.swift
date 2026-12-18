@@ -36,5 +36,12 @@ struct ContentView: View {
                     MainViewControllerKt.handleIncomingUrl(url: url.absoluteString)
                 }
             }
+            // A link scanned with the camera arrives as a user activity, not through onOpenURL (seen on an iPhone 16e,
+            // December 2026: the app opened and nothing followed).
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                if let url = activity.webpageURL {
+                    MainViewControllerKt.handleIncomingUrl(url: url.absoluteString)
+                }
+            }
     }
 }

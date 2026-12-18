@@ -4152,7 +4152,15 @@ class AppController(
 
     /** A contact or invitation link was opened (App Link / Universal Link, QR code). */
     fun openLink(url: String) {
-        scope.launch { receiveLink(url)?.let { _notice.value = it } }
+        // Host and kind only, never the part after `#`: it holds keys. Without these lines the log could not tell
+        // whether a scanned link reached the app at all (iPhone, 0.9.0-pre.10060).
+        val kind = LINK_KIND.find(url)?.let { "${it.groupValues[1]}/${it.groupValues[2]}" } ?: "unbekannt"
+        log("Link geöffnet: $kind")
+        scope.launch {
+            val problem = receiveLink(url)
+            log("Link $kind: " + (problem ?: "angenommen"))
+            problem?.let { _notice.value = it }
+        }
     }
 
     /**
@@ -4720,6 +4728,7 @@ class AppController(
     val pendingPairing: StateFlow<String?> = _pendingPairing.asStateFlow()
 
     fun dismissPairing() {
+        if (_pendingPairing.value != null) log("Gerät hinzufügen: geschlossen")
         _pendingPairing.value = null
     }
 
@@ -5361,6 +5370,9 @@ class AppController(
 
         /** How long setting up via USB waits for the radio over Bluetooth (restart after „Bluetooth einschalten“ included). */
         private val USB_PAIR_WAIT = 90.seconds
+
+        /** Host and first path segment of a link, for the log. */
+        private val LINK_KIND = Regex("""(?i)^https?://([a-z0-9.-]+)/([a-z]*)""")
 
         /** Connecting at the address the radio reported over the cable. */
         private val WIFI_CONNECT_WAIT = 30.seconds
