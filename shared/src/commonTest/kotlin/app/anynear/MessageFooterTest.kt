@@ -58,7 +58,12 @@ class MessageFooterTest {
     fun findsInvitationAndContactLinksInText() {
         assertEquals("https://anynear.net/k#abc", findAppLink("Komm in unseren Kreis: https://anynear.net/k#abc"))
         assertEquals("https://anynear.net/c#xyz", findAppLink("https://anynear.net/c#xyz"))
+        // The scanner under „Gerät hinzufügen“ reads the code of a new device, the one of a channel and a login too.
+        assertEquals("https://anynear.app/p#abc", findAppLink("https://anynear.app/p#abc"))
+        assertEquals("https://anynear.app/a#abc", findAppLink("https://anynear.app/a#abc"))
+        assertEquals("https://anynear.app/l#abc", findAppLink("https://anynear.app/l#abc"))
         assertNull(findAppLink("https://anynear.app/beta"))
+        assertNull(findAppLink("https://anynear.app/app-laden/#abc"))
         // Settings link (ADR 0089) is not an invitation, but recognized as a settings link.
         assertNull(findAppLink("https://anynear.app/s#erase"))
         assertTrue(app.anynear.chats.isSettingsLink("https://anynear.app/s#erase"))
