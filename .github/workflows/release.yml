@@ -1,10 +1,16 @@
-# Release of the app (APK as a GitHub release, Google Play closed test, TestFlight, website), by hand only. Start via
-# "Actions -> Release -> Run workflow" or `gh workflow run release.yml --ref <ref>`, with one of two refs:
+# Release of the app (APK as a GitHub release, Google Play closed test, TestFlight, website). A release starts when a
+# tag is pushed to a commit of main, nothing else starts one: a merge into main only builds the app as an artifact
+# (build.yml), which installs on a phone but reaches no tester.
 #
-#   main            Pre-release vX.Y.Z-pre.<build>, e.g. v0.9.0-pre.10030, as a GitHub pre-release. X.Y.Z is the open version:
-#                   the highest release-notes/X.Y.Z.md without a tag vX.Y.Z (scripts/version.sh). The workflow creates
-#                   the pre-release and its tag itself; its text is the current state of that file.
-#   Tag vX.Y.Z      the version itself (needs release-notes/X.Y.Z.md), as the latest release. The tag alone starts nothing.
+#   Tag vX.Y.Z-pre.<build>  Pre-release, e.g. v0.9.0-pre.10030, as a GitHub pre-release. X.Y.Z is the open version: the
+#                           highest release-notes/X.Y.Z.md without a tag vX.Y.Z; <build> is the build number of the
+#                           tagged commit (scripts/version.sh). The summary of every run of build.yml names the tag of
+#                           its commit; a tag with another number stops the run before anything is built. The text of
+#                           the pre-release is the current state of the notes file.
+#   Tag vX.Y.Z              the version itself (needs release-notes/X.Y.Z.md), as the latest release.
+#
+# Creating the release on GitHub with a new tag works as well: it pushes the tag, and the run fills in assets and text.
+# "Run workflow" on a tag repeats its release, e.g. after a failed run, or with the input ios_version.
 #
 # Versions follow Semantic Versioning: 0.9.0-pre.10030 < 0.9.0-pre.10032 < 0.9.0. Why pre-releases instead of versions:
 # TestFlight sends the first build of a new version X.Y.Z into Apple's beta review, further builds of the same version
@@ -20,7 +26,9 @@
 #
 # Version without "v" is the versionName; iOS gets only X.Y.Z of it (Apple allows only numbers), or the input
 # ios_version: a version already approved for TestFlight (e.g. 0.8.0 while 0.9.0 waits for beta review), so that the
-# build reaches the testers at once; it carries the code of the release and the release notes of X.Y.Z. versionCode and iOS
+# build reaches the testers at once; it carries the code of the release and the release notes of X.Y.Z. A pushed tag has
+# no inputs: there the repository variable IOS_VERSION says the same (delete it once the new version is approved).
+# versionCode and iOS
 # build number: VERSION_CODE_BASE + 2n for a pre-release, + 2n+1 for a tag vX.Y.Z on the same commit (n = number of
 # commits), so that the tag build installs as an update and App Store Connect gets no number twice. The pre-release
 # carries the same number in its name.
@@ -34,14 +42,17 @@
 # private, CI_APP_ID and CI_APP_KEY give read access to them.
 name: Release
 
-# By hand only: merges and tags no longer start a release.
+# Tags only: a merge into main starts no release. The filter is wide; scripts/version.sh accepts only vX.Y.Z and
+# vX.Y.Z-pre.<build>.
 on:
+  push:
+    tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       ios_version:
         description: >-
           Version X.Y.Z that Apple sees, only if a version already approved for TestFlight is to carry this build
-          (e.g. 0.8.0 while 0.9.0 is still in beta review). Empty = X.Y.Z of the release.
+          (e.g. 0.8.0 while 0.9.0 is still in beta review). Empty = variable IOS_VERSION, else X.Y.Z of the release.
         required: false
         default: ""
 
@@ -51,8 +62,8 @@ permissions:
 env:
   VERSION_CODE_BASE: ${{ vars.VERSION_CODE_BASE || '0' }}
 
-# One release at a time. Cancelling would leave half a TestFlight upload behind. If several merges come
-# in quick succession, only the newest waits; builds in between are dropped.
+# One release at a time. Cancelling would leave half a TestFlight upload behind. If several tags come
+# in quick succession, only the newest waits; releases in between are dropped.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -74,6 +85,14 @@ jobs:
         working-directory: .
         run: |
           echo "::error::Releases are switched off in this repository (RELEASE=off). Run ci.yml for a test app." >&2
+          exit 1
+
+      # "Run workflow" offers branches too. Stop here, before the checkout.
+      - name: Releases start from a tag
+        if: github.ref_type != 'tag'
+        working-directory: .
+        run: |
+          echo "::error::A release starts from a tag vX.Y.Z or vX.Y.Z-pre.<build>, not from $GITHUB_REF. The app of main is an artifact of build.yml." >&2
           exit 1
 
       - uses: actions/checkout@v4
@@ -201,8 +220,8 @@ jobs:
           PRE: ${{ steps.version.outputs.pre }}
         run: |
           set -euo pipefail
-          # Repeated run: replace the assets in the existing release. Tags vX.Y.Z are created only by the project owner;
-          # the tag vX.Y.Z-pre.<build> is created by gh release create on the built commit. It is a GitHub pre-release
+          # Repeated run, or a release created on GitHub together with its tag: replace the assets and the text of the
+          # existing release. The tag exists already, it started this run. A pre-release is a GitHub pre-release
           # with a line on top and the current state of release-notes/X.Y.Z.md; the version is the latest release with
           # the file as it is (README there). The website picks the newest release either way.
           if [ "$PRE" = true ]; then
@@ -214,10 +233,7 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/anynear-$TAG.apk" dist/build.json --clobber
-            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
-          elif [ "$PRE" = true ]; then
-            gh release create "$TAG" "dist/anynear-$TAG.apk" dist/build.json --target "$GITHUB_SHA" \
-              --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md" "${kind[@]}"
+            gh release edit "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --prerelease="$PRE"
           else
             gh release create "$TAG" "dist/anynear-$TAG.apk" dist/build.json --verify-tag \
               --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md" "${kind[@]}"
@@ -293,7 +309,7 @@ jobs:
           status: completed
 
   ios:
-    if: vars.RELEASE != 'off'
+    if: vars.RELEASE != 'off' && github.ref_type == 'tag'
     # xcode-27 is GitHub's image with Xcode 27 (macOS 27); macos-26 carries Xcode 26 only.
     runs-on: ${{ fromJSON(vars.RUNNER_MAC || '"xcode-27"') }}
     environment: release
@@ -506,11 +522,11 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         id: version
         env:
-          IOS_VERSION: ${{ inputs.ios_version }}
+          IOS_VERSION: ${{ inputs.ios_version || vars.IOS_VERSION }}
         run: |
           set -euo pipefail
           scripts/version.sh | tee "$RUNNER_TEMP/version" | tee -a "$GITHUB_OUTPUT"
-          # Version for Apple: X.Y.Z of the release, or the input ios_version (a version already approved for
+          # Version for Apple: X.Y.Z of the release, or ios_version (input or variable IOS_VERSION; a version already approved for
           # TestFlight, so that this build reaches the testers without waiting for the beta review of the new one).
           apple="$IOS_VERSION"
           [ -n "$apple" ] || apple=$(sed -n 's/^marketing=//p' "$RUNNER_TEMP/version")
