@@ -1,0 +1,148 @@
+# The app of main as an artifact: every merge into main builds the signed APK (flavor direct), the same app a release
+# of this commit would carry, and keeps it as a workflow artifact for 30 days. It installs over the anynear on a phone
+# and keeps its data, but it is no release: no tag, no GitHub release, nothing for Google Play, TestFlight or the
+# website, so no tester gets it. A release starts only with a tag (release.yml); the summary of the run names the tag
+# of this commit.
+#
+# Name and build number are those of the pre-release of the commit (scripts/version.sh), e.g. 0.9.0-pre.10030 with
+# versionCode 10030, so a later build or release installs as an update and the app does not offer an older release.
+#
+# Download: "Actions -> Build -> the run -> Artifacts" (a zip with the APK), or with the commands in the summary.
+#
+# Secrets (environment "release"): KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD, as in release.yml.
+# Variables as there: RUNNER_RELEASE, VERSION_CODE_BASE, NETWORK_REPO, and RELEASE=off switches this build off too
+# (a private copy would carry lower version codes; its test app comes from ci.yml, Run workflow).
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VERSION_CODE_BASE: ${{ vars.VERSION_CODE_BASE || '0' }}
+
+# Only the newest commit of main is worth installing.
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  android:
+    if: vars.RELEASE != 'off' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.RUNNER_RELEASE || '"ubuntu-latest"') }}
+    environment: release
+    defaults:
+      run:
+        working-directory: App
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: App
+          fetch-depth: 0 # for versionCode from the number of commits
+
+      - name: Version
+        id: version
+        run: scripts/version.sh | tee -a "$GITHUB_OUTPUT"
+
+      # ANMP core and ANDP client via composite build from the neighbouring folders (ADR 0036). While they are private,
+      # read access via a short-lived token of the GitHub App anynear CI (secrets CI_APP_ID, CI_APP_KEY; Contents read).
+      - uses: actions/create-github-app-token@v2
+        id: ci-token
+        if: github.event.repository.private
+        with:
+          app-id: ${{ secrets.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_KEY }}
+          repositories: ${{ vars.ANMP_REPO || 'ANMP' }},${{ vars.ANDP_REPO || 'ANDP' }}${{ vars.NETWORK_REPO && format(',{0}', vars.NETWORK_REPO) || '' }}
+          permission-contents: read
+
+      - uses: actions/checkout@v4
+        with:
+          repository: anynear/${{ vars.ANMP_REPO || 'ANMP' }}
+          token: ${{ steps.ci-token.outputs.token || github.token }}
+          path: ANMP
+
+      - uses: actions/checkout@v4
+        with:
+          repository: anynear/${{ vars.ANDP_REPO || 'ANDP' }}
+          token: ${{ steps.ci-token.outputs.token || github.token }}
+          path: ANDP
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Embed the network list
+        # As in release.yml: the signed network list unchanged (ADR 0015, 0035 §6), from the latest release of
+        # NETWORK_REPO if set, otherwise from the entry point; without one the app fetches it on first start.
+        env:
+          GH_TOKEN: ${{ steps.ci-token.outputs.token || github.token }}
+          NETWORK_REPO: ${{ vars.NETWORK_REPO }}
+        run: |
+          got=""
+          mkdir -p "$RUNNER_TEMP/net"
+          if [ -n "$NETWORK_REPO" ] && gh release download -R "anynear/$NETWORK_REPO" --pattern net.json --dir "$RUNNER_TEMP/net" --clobber 2>/dev/null \
+              && grep -q '"sig"' "$RUNNER_TEMP/net/net.json"; then
+            mv "$RUNNER_TEMP/net/net.json" net.json
+            got="Network-Release"
+          elif curl -fsS --max-time 20 https://anynear.net/andp/v1/net -o "$RUNNER_TEMP/net/seed.json" && grep -q '"sig"' "$RUNNER_TEMP/net/seed.json"; then
+            mv "$RUNNER_TEMP/net/seed.json" net.json
+            got="anynear.net"
+          fi
+          if [ -n "$got" ]; then echo "Embedded the network list from $got."; else echo "::notice::No network list reachable, building without an embedded list."; fi
+
+      - name: Build and sign the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "Secret KEYSTORE_BASE64 is missing" >&2; exit 1; }
+          export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          ./gradlew :androidApp:assembleDirectRelease \
+            -Papp.versionName="${{ steps.version.outputs.name }}" \
+            -Papp.versionCode="${{ steps.version.outputs.code }}"
+          rm -f "$KEYSTORE_FILE"
+          mkdir -p dist
+          cp androidApp/build/outputs/apk/direct/release/androidApp-direct-release.apk "dist/anynear-${{ steps.version.outputs.tag }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anynear-${{ steps.version.outputs.tag }}
+          path: App/dist/anynear-${{ steps.version.outputs.tag }}.apk
+          if-no-files-found: error
+          compression-level: 0 # an APK is compressed already
+          retention-days: 30
+
+      - name: Summary
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## anynear ${TAG#v} (build $CODE)
+
+          Not a release: the APK is the artifact \`anynear-$TAG\` of this run and reaches no tester.
+
+          Install on a connected phone:
+
+          \`\`\`bash
+          gh run download $GITHUB_RUN_ID -R $GITHUB_REPOSITORY -n anynear-$TAG -D anynear-$TAG
+          adb install -r anynear-$TAG/anynear-$TAG.apk
+          \`\`\`
+
+          Release this commit to the testers:
+
+          \`\`\`bash
+          git tag $TAG $GITHUB_SHA
+          git push origin $TAG
+          \`\`\`
+          EOF
