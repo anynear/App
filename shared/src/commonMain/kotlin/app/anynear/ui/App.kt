@@ -248,7 +248,8 @@ private fun MainScreen(controller: AppController) {
     val ownImage by controller.ownImage.collectAsState()
     val ownNameShown by controller.ownName.collectAsState()
     val ownDevice by controller.myDeviceId.collectAsState()
-    // Always there: the way to the own profile; with an organisation it switches the side first.
+    // Always there, and always the sheet with the profiles: also without an organisation, where it shows the own
+    // profile and the entry to join one.
     val sideItem = SideItem(
         label = organisations.firstOrNull { it.org == activeSide }?.name?.ifBlank { null } ?: if (organisations.isEmpty()) texts.setup.tabProfile else ownNameShown.ifBlank { texts.login.sidePrivate },
         unread = sideUnread.filterKeys { it != activeSide }.values.sum(),
@@ -257,7 +258,7 @@ private fun MainScreen(controller: AppController) {
             if (activeSide.isEmpty() || organisations.none { it.org == activeSide }) PersonAvatar(controller, PeerId.device(ownDevice.orEmpty()), ownImage, 28.dp)
             else PersonAvatar(controller, activeSide, isCircle = true, image = null, size = 28.dp)
         },
-        onClick = { if (organisations.isEmpty()) showDetail(Detail.OwnProfile) else switchingSide = true },
+        onClick = { switchingSide = true },
     )
     if (switchingSide) {
         // Another side means another set of circles and people: pages still open from the old one close.

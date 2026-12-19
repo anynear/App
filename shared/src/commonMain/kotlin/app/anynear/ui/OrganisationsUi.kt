@@ -4,7 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -137,11 +144,24 @@ internal fun SideSwitchSheet(controller: AppController, onDismiss: () -> Unit, o
                     onClick = { choose(o.org) },
                 )
             }
-            AppRow(title = texts.login.orgLinkRow, subtitle = texts.login.orgLinkHint, icon = AppIcons.Plus, onClick = { linking = true })
+            // A profile that is not there yet: a dashed circle with a plus where the others have their picture.
+            AppRow(title = texts.login.orgLinkRow, subtitle = texts.login.orgLinkHint, leading = { AddProfileAvatar(40.dp) }, onClick = { linking = true })
             AppRow(title = texts.settings.myProfile, icon = AppIcons.Person, chevron = true, onClick = { onDismiss(); onOpenProfile() })
         }
     }
     if (linking) QrScanDialog(controller, help = texts.login.orgLinkScanHelp) { linking = false; onDismiss() }
+}
+
+@Composable
+private fun AddProfileAvatar(size: Dp) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        Modifier.size(size).drawBehind {
+            val stroke = 1.5.dp.toPx()
+            drawCircle(color, radius = (this.size.minDimension - stroke) / 2, style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))))
+        },
+        contentAlignment = Alignment.Center,
+    ) { Icon(AppIcons.Plus, contentDescription = null, tint = color, modifier = Modifier.size(size / 2)) }
 }
 
 /** Slot for „Gehört zu“ on the page of a channel, which does not know the controller; set in [App]. */
