@@ -74,6 +74,7 @@ interface SetupTexts {
 
     // Tabs
     val tabChats: String
+    val tabProfile: String
     val tabContacts: String
     val tabCircles: String
     val tabMap: String
@@ -264,6 +265,7 @@ internal object SetupTextsDe : SetupTexts {
     override val detailsNamePublic = "Den Namen sehen alle in Funkreichweite. Am besten kein voller Name einer Person."
 
     override val tabChats = "Nachrichten"
+    override val tabProfile = "Profil"
     override val tabContacts = "Kontakte"
     override val tabCircles = "Kreise"
     override val tabMap = "Karte"
@@ -441,6 +443,7 @@ internal object SetupTextsEn : SetupTexts {
     override val detailsNamePublic = "Everyone within radio range can see the name. Best not to use a person's full name."
 
     override val tabChats = "Messages"
+    override val tabProfile = "Profile"
     override val tabContacts = "Contacts"
     override val tabCircles = "Circles"
     override val tabMap = "Map"

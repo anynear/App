@@ -535,7 +535,7 @@ internal fun FileActionDialog(controller: AppController, action: FileAction?, on
             dismissButton = { AppButton(texts.common.cancel, onDismiss, kind = ButtonKind.Quiet) },
         )
         is FileAction.ToFiles -> {
-            val circles by controller.circles.collectAsState()
+            val circles by controller.viewCircles.collectAsState()
             val byCircle = controller.circleFiles?.byCircle?.collectAsState()?.value.orEmpty()
             val targets = buildList {
                 controller.personalFiles?.let { add(Triple(texts.files.justForMe, AppIcons.Schloss, it) to texts.files.addedToMyFiles) }

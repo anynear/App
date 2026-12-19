@@ -14,6 +14,7 @@ plugins {
 // Values from local.properties (stay local) or as Gradle property:
 //   app.devRelayHost=192.168.178.20  machine with the Docker relays for real phones on Wi-Fi; empty: emulator/simulator only.
 //   app.devNet=true                 local Docker network from Relay compose.net.yaml instead of the anynear network.
+//   app.orgIssuerBase=http://192.168.178.20:8793  local sign-in service for organisations (ADR 0130) instead of id.org.anynear.app.
 fun localProperty(name: String): Provider<String> = providers.gradleProperty(name).orElse(
     providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.map { text ->
         text.lines().map { it.trim() }.firstOrNull { it.startsWith("$name=") }?.substringAfter("=")?.trim().orEmpty()
@@ -21,6 +22,7 @@ fun localProperty(name: String): Provider<String> = providers.gradleProperty(nam
 )
 val devRelayHostProvider = localProperty("app.devRelayHost")
 val devNetProvider = localProperty("app.devNet")
+val orgIssuerBaseProvider = localProperty("app.orgIssuerBase")
 // Signed network list (ADR 0015, 0035 §6), taken over unchanged: the beta workflow stores it as net.json
 // (release asset of the newest Relay release or https://anynear.net/andp/v1/net). Without the file the app builds
 // with no embedded list and fetches it from the starting point on first start. The app checks the signature itself.
@@ -29,10 +31,12 @@ val embeddedNetList = providers.fileContents(rootProject.layout.projectDirectory
 val generateBuildConfig by tasks.registering {
     val host = devRelayHostProvider
     val devNet = devNetProvider
+    val orgIssuer = orgIssuerBaseProvider
     val netList = embeddedNetList
     val out = layout.buildDirectory.dir("generated/appBuildConfig/kotlin")
     inputs.property("devRelayHost", host)
     inputs.property("devNet", devNet)
+    inputs.property("orgIssuerBase", orgIssuer)
     inputs.property("netList", netList)
     outputs.dir(out)
     doLast {
@@ -46,6 +50,8 @@ val generateBuildConfig by tasks.registering {
                 "internal const val CONFIGURED_DEV_RELAY_HOST: String = \"${host.get()}\"\n\n" +
                 "/** `app.devNet=true`: lokales Docker-Netz statt des anynear-Netzes (nur Entwicklung). */\n" +
                 "internal const val CONFIGURED_DEV_NET: Boolean = ${devNet.get() == "true"}\n\n" +
+                "/** `app.orgIssuerBase`: local sign-in service for organisations (development only); empty: the real one. */\n" +
+                "internal const val CONFIGURED_ORG_ISSUER_BASE: String = \"${orgIssuer.get().also { require(Regex("[A-Za-z0-9:/._-]*").matches(it)) { "app.orgIssuerBase" } }}\"\n\n" +
                 "/** Eingebettete signierte network list aus net.json, leer ohne Datei. */\n" +
                 "internal const val EMBEDDED_NET_LIST: String = \"\"\"" + list + "\"\"\"\n",
         )

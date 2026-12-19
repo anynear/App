@@ -57,7 +57,7 @@ internal fun PersonDetailScreen(
 ) {
     val people by controller.people.collectAsState()
     val messages by controller.messages.collectAsState()
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     val members by controller.members.collectAsState()
     val person = people.firstOrNull { it.peer == peer }
     val name = person?.name ?: controller.peerName(peer)
@@ -133,6 +133,8 @@ internal fun PersonDetailScreen(
             PersonSharingsSection(controller, id, name)
             LocationLevelRow(controller, name, personId = id, personCircles = person.circleIds.filter { it != app.anynear.people.MemberDirectory.DIRECT_CONTACTS })
         }
+
+        SideRow(controller, peer = peer)
 
         // Only when something last came from the person, and by which route; no statement about now.
         AppSection(texts.people.lastReached, footer = texts.people.lastReachedFooter) {

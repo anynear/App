@@ -104,7 +104,7 @@ private fun rememberFiles(controller: AppController, circleId: String?): Persona
 
 @Composable
 private fun circleName(controller: AppController, circleId: String): String {
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     return circles.firstOrNull { it.id == circleId }?.name.orEmpty()
 }
 

@@ -43,7 +43,7 @@ private val NoChannels = MutableStateFlow(emptyList<Any>())
 internal fun InviteCardBox(controller: AppController, link: InviteLink, sender: String, own: Boolean) {
     // Check again as soon as you subscribe, join or add someone.
     val channels by (controller.alerts?.channels ?: NoChannels).collectAsState()
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     val members by controller.members.collectAsState()
     val card by produceState<InviteCard?>(null, link.url, channels, circles, members) { value = controller.inviteCard(link) }
     val resolved = card ?: return

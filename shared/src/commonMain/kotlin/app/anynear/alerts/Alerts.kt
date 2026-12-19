@@ -53,7 +53,32 @@ class Alerts(
     /** “Wieder einblenden”. */
     fun unack(alert: Alert) = saveAcks(AlertAcks.prune(AlertAcks.unack(acks.value, alert.id, now()), now()))
 
-    val channels: StateFlow<List<AlertChannel>> = source.channels
+    /** Every channel of the person, whatever side is shown. */
+    val allChannels: StateFlow<List<AlertChannel>> = source.channels
+
+    private val hidden = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * Channels of the other sides (ADR 0130 §4): they and their alerts are not listed and not counted while another
+     * side is shown. Notifications and alarms still come ([AlertSource.arrivals]): a warning must not wait for a switch.
+     */
+    fun hideChannels(ids: Set<String>) { hidden.value = ids }
+
+    private val _officialOff = MutableStateFlow(false)
+
+    /**
+     * Official warnings are a private matter (ADR 0130 §4): in the profile of an organisation the area shows neither
+     * them nor the way to turn them on. They still arrive and notify.
+     */
+    val officialOff: StateFlow<Boolean> = _officialOff.asStateFlow()
+
+    fun setOfficialOff(off: Boolean) { _officialOff.value = off }
+
+    /** A channel the person just made or subscribed to, so the app can put it on the side shown. */
+    var onChannelAdded: (channelId: String) -> Unit = {}
+
+    val channels: StateFlow<List<AlertChannel>> = combine(source.channels, hidden) { c, h -> c.filterNot { it.id in h } }
+        .stateIn(scope, SharingStarted.Eagerly, source.channels.value)
 
     private val _settings = MutableStateFlow(settingsStore.settings())
     private val _region = MutableStateFlow(settingsStore.region())
@@ -75,7 +100,7 @@ class Alerts(
     private var table: RegionTable? = null
 
     /** Alerts that count on this device (official ones only in the own district), newest first. */
-    val alerts: StateFlow<List<Alert>> = combine(source.alerts, source.channels, _region) { list, channels, region ->
+    val alerts: StateFlow<List<Alert>> = combine(source.alerts, channels, _region) { list, channels, region ->
         visibleAlerts(list, channels, region?.kreis)
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
@@ -87,16 +112,17 @@ class Alerts(
     suspend fun kreisNames(): Map<String, String> = (table ?: regionTable().also { table = it }).kreisNames
 
     /** Number on the tab: unread alerts from priority warning on. */
-    val unreadCount: StateFlow<Int> = combine(alerts, _seen, source.channels) { list, seen, channels -> unreadCount(list, seen, channels) }
+    val unreadCount: StateFlow<Int> = combine(alerts, _seen, channels) { list, seen, channels -> unreadCount(list, seen, channels) }
         .stateIn(scope, SharingStarted.Eagerly, 0)
 
     /** Channel list with last alert and unread ones. */
-    val rows: StateFlow<List<ChannelRow>> = combine(source.channels, alerts, _seen) { channels, list, seen ->
+    val rows: StateFlow<List<ChannelRow>> = combine(channels, alerts, _seen) { channels, list, seen ->
         channelRows(channels, list, seen)
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** Curated channel, if subscribed. */
-    val curatedChannel: StateFlow<AlertChannel?> = source.channels.map { channels -> channels.firstOrNull { it.curated } }
+    // From all channels, not the listed ones: the district and locating must not depend on the side shown.
+    val curatedChannel: StateFlow<AlertChannel?> = allChannels.map { channels -> channels.firstOrNull { it.curated } }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     private val _pending = MutableStateFlow<PendingChannel?>(null)
@@ -143,7 +169,7 @@ class Alerts(
      * Hint “Nicht stören freigeben” (Android), like the battery hint: only once there is at least one channel,
      * and not as long as “Später” applies.
      */
-    val accessHint: StateFlow<Boolean> = combine(source.channels, _accessMissing, _hintUntil) { channels, missing, until ->
+    val accessHint: StateFlow<Boolean> = combine(allChannels, _accessMissing, _hintUntil) { channels, missing, until ->
         channels.isNotEmpty() && missing && now() >= until
     }.stateIn(scope, SharingStarted.Eagerly, false)
 
@@ -162,7 +188,7 @@ class Alerts(
         scope.launch { syncedSeen.collect(::applySyncedSeen) }
         // New channels count as read up to now: when subscribing, the 30 days before are not “neu”.
         scope.launch {
-            source.channels.collect { channels ->
+            allChannels.collect { channels ->
                 val seen = _seen.value
                 val fresh = channels.filter { it.id !in seen }
                 if (fresh.isNotEmpty()) updateSeen(seen + fresh.associate { it.id to now() })
@@ -259,7 +285,7 @@ class Alerts(
     fun alertsOf(channelId: String): List<Alert> = source.alerts.value.filter { it.channelId == channelId }
 
     /** @return the new channel or `null` with a notice. */
-    suspend fun createChannel(name: String): AlertChannel? = attempt { source.createChannel(name.trim()) }
+    suspend fun createChannel(name: String): AlertChannel? = attempt { source.createChannel(name.trim()) }?.also { onChannelAdded(it.id) }
 
     fun channelLink(channelId: String): String? = source.channelLink(channelId)
 
@@ -408,6 +434,7 @@ class Alerts(
                 ChannelJoinResult.ForeignNetwork -> texts.alerts.linkForeignNetwork
                 ChannelJoinResult.Invalid -> texts.alerts.linkBroken
             }
+            if (result is ChannelJoinResult.Joined && !result.channel.curated) onChannelAdded(result.channel.id)
             // Official warnings turned on via the link: ask for the location as with the button.
             if (result is ChannelJoinResult.Joined && result.channel.curated && !locationAllowed.value) hooks.requestLocation()
         }

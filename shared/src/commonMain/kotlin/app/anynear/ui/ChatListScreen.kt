@@ -69,10 +69,12 @@ internal fun ChatListScreen(
     /** „Anfragen“ (ADR 0123 §6). */
     onOpenRequests: () -> Unit = {},
 ) {
-    val entries by controller.chatList.collectAsState()
-    val unread by controller.unreadCount.collectAsState()
-    val circles by controller.circles.collectAsState()
-    val people by controller.people.collectAsState()
+    val entries by controller.viewChatList.collectAsState()
+    val unreadAll by controller.sideUnread.collectAsState()
+    val side by controller.activeOrg.collectAsState()
+    val unread = unreadAll[side] ?: 0
+    val circles by controller.viewCircles.collectAsState()
+    val people by controller.viewPeople.collectAsState()
     val notificationHint by controller.notificationHint.collectAsState()
     val bluetoothHint by controller.bluetoothHint.collectAsState()
     val suggestedDevice by controller.suggestedDevice.collectAsState()

@@ -98,7 +98,9 @@ internal fun MyDevicesScreen(controller: AppController, onBack: () -> Unit) {
 @Composable
 internal fun EmergencyCardReminder(controller: AppController) {
     var missing by remember { mutableStateOf(controller.emergencyCardMissing) }
-    if (!missing) return
+    // The card secures the private person; the profile of an organisation does not remind of it (ADR 0130 §4).
+    val side by controller.activeOrg.collectAsState()
+    if (!missing || side.isNotEmpty()) return
     var open by rememberSaveable { mutableStateOf(false) }
     AppSection(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
         SectionContent {

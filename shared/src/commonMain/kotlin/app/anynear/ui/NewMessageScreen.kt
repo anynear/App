@@ -42,8 +42,8 @@ internal fun NewMessageScreen(
     /** Own circle whose invitation is passed on: left out, and whoever is already in it comes last and dimmed. */
     invitedCircle: String? = null,
 ) {
-    val circles by controller.circles.collectAsState()
-    val people by controller.people.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
+    val people by controller.viewPeople.collectAsState()
     val unreachable by controller.unreachable.collectAsState()
     // Recompute as soon as someone signs up.
     val circleMembers by controller.circleMembers.collectAsState()

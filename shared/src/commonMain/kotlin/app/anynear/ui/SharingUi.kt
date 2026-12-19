@@ -204,7 +204,7 @@ internal fun SosEventCard(controller: AppController, message: ChatMessage, card:
     val good = card == app.anynear.sos.CARD_THEY_YES || card == app.anynear.sos.CARD_WE_YES
     val accent = if (good) AppTheme.colors.safe else MaterialTheme.colorScheme.onSurface
     // The current name, also after „Namen ändern“; the stored text keeps the name of the moment it came.
-    val people by controller.people.collectAsState()
+    val people by controller.viewPeople.collectAsState()
     val name = personId?.let { id -> people.firstOrNull { it.deviceId == id }?.name }
     SystemCard(
         if (good) AppIcons.Haken else AppIcons.Person,

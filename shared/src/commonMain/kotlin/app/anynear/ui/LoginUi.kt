@@ -49,6 +49,8 @@ internal fun LoginDialog(controller: AppController, link: LoginLink, onDismiss: 
     /** The request is used up (wrong number, expired, …): only „Schließen“ is left. */
     var over by remember(link) { mutableStateOf(false) }
     var picked by remember(link) { mutableStateOf<Int?>(null) }
+    /** Linked with an organisation: the message that stays in the dialog. */
+    var linked by remember(link) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(link) {
@@ -73,7 +75,11 @@ internal fun LoginDialog(controller: AppController, link: LoginLink, onDismiss: 
             error = null
             val e = controller.confirmLogin(i, n, name)
             busy = false
-            if (e == null) {
+            if (e == null && i.kind == AnmpLogin.KIND_LINK) {
+                // Linking happens once and the person looks at the computer meanwhile: the answer stays until closed.
+                linked = texts.login.linkDone(i.orgName)
+                over = true
+            } else if (e == null) {
                 controller.showNotice(texts.login.done(i.name))
                 onDismiss()
             } else {
@@ -92,16 +98,22 @@ internal fun LoginDialog(controller: AppController, link: LoginLink, onDismiss: 
     }
 
     val i = info
+    // An organisation (ADR 0130): it knows its member, so there is no name to choose; linking names the membership.
+    val atOrg = i != null && i.org.isNotEmpty()
+    val linking = i?.kind == AnmpLogin.KIND_LINK
     AppDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (i != null) texts.login.title(i.name) else texts.login.loading) },
+        title = { Text(if (linked != null) texts.login.linkedTitle else if (i == null) texts.login.loading else if (linking) texts.login.linkTitle(i.orgName) else texts.login.title(i.name)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (i == null && error == null) CircularProgressIndicator()
-                if (i != null) {
+                // After linking only the answer is left: no question and no „you link as“ next to „you are linked“.
+                if (i != null && linked == null) {
                     Text(i.domain, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (atOrg && !linking) Text(texts.login.orgLine(i.orgName))
+                    if (linking && i.memberName.isNotEmpty()) Text(texts.login.linkAs(i.memberName, i.memberEmail))
                     if (!over) {
-                        OutlinedTextField(
+                        if (!atOrg) OutlinedTextField(
                             name,
                             { if (it.length <= AnmpLogin.MAX_NAME * 2) name = it },
                             singleLine = true,
@@ -117,11 +129,11 @@ internal fun LoginDialog(controller: AppController, link: LoginLink, onDismiss: 
                                 AppButton(
                                     n.toString(),
                                     {
-                                        if (AnmpLogin.cleanName(name) == null) {
+                                        if (!atOrg && AnmpLogin.cleanName(name) == null) {
                                             error = texts.login.badName
                                         } else {
                                             picked = n
-                                            check(texts.login.reason(i.name))
+                                            check(if (linking) texts.login.linkReason(i.orgName) else texts.login.reason(i.name))
                                         }
                                     },
                                     kind = ButtonKind.Secondary,
@@ -130,13 +142,17 @@ internal fun LoginDialog(controller: AppController, link: LoginLink, onDismiss: 
                                 )
                             }
                         }
-                        Text(texts.login.footnote, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (linking) texts.login.linkFootnote else if (atOrg) texts.login.orgFootnote else texts.login.footnote,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
                 if (busy) {
                     Text(texts.login.confirming)
                     CircularProgressIndicator()
                 }
+                linked?.let { Text(it) }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
