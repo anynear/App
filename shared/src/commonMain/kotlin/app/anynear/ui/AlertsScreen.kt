@@ -108,6 +108,7 @@ internal fun AlertsScreen(alerts: Alerts, lifeSigns: LifeSigns?, circles: StateF
     val list by alerts.alerts.collectAsState()
     val channels by alerts.channels.collectAsState()
     val curated by alerts.curatedChannel.collectAsState()
+    val officialOff by alerts.officialOff.collectAsState()
     val now = rememberNow()
     var creating by remember { mutableStateOf(false) }
     var ending by remember { mutableStateOf<Alert?>(null) }
@@ -155,7 +156,8 @@ internal fun AlertsScreen(alerts: Alerts, lifeSigns: LifeSigns?, circles: StateF
             }
             val own = rows.filterNot { it.channel.curated }
             if (own.isEmpty()) {
-                AppSection(footer = texts.alerts.emptyText) {
+                // The examples are private ones (smoke detector, family): not in the profile of an organisation.
+                AppSection(footer = texts.alerts.emptyText.takeUnless { officialOff }) {
                     AppRow(title = texts.alerts.emptyTitle, icon = AppIcons.Glocke)
                 }
             } else {
@@ -164,7 +166,7 @@ internal fun AlertsScreen(alerts: Alerts, lifeSigns: LifeSigns?, circles: StateF
                 }
             }
             // Official warnings only if the curated channel is set up (implementation plan §5).
-            if (alerts.curatedLink != null || curated != null) OfficialSection(alerts, curated, rows, now, onOpenChannel)
+            if (!officialOff && (alerts.curatedLink != null || curated != null)) OfficialSection(alerts, curated, rows, now, onOpenChannel)
         }
     }
     if (creating) CreateChannelDialog(alerts, onDismiss = { creating = false }, onCreated = onOpenChannel)
@@ -477,6 +479,8 @@ private fun ChannelDetailScreen(alerts: Alerts, channel: AlertChannel, subtitle:
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             ChannelSettingsSection(alerts, channel)
+            // Official warnings stay private, they cannot be moved to an organisation.
+            if (!channel.curated) LocalChannelSide.current?.invoke(channel.id)
             if (channel.curated) AppSection { RegionRows(alerts) }
             if (channel.owner && !channel.curated) SubscribersSection(alerts, channel)
             if (channel.owner) AddressesSection(alerts, channel)

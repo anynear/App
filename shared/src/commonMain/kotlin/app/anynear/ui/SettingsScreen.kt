@@ -101,6 +101,7 @@ internal fun ProfileScreen(controller: AppController, onBack: () -> Unit) {
                     Text(texts.settings.shareContactHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            OrganisationsSection(controller)
         }
     }
     if (editing) EditProfileDialog(controller, onDismiss = { editing = false })

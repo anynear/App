@@ -24,7 +24,7 @@ private fun AppController.shareCircles(all: List<Circle>): List<Circle> = lifeSi
 @Composable
 internal fun LocationShareDialog(controller: AppController) {
     val sharing = controller.locationSharing ?: return
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     val lt = texts.location
     val names = controller.shareCircles(circles).map { it.name }.filter { it.isNotBlank() }
     AppDialog(
@@ -54,7 +54,7 @@ internal fun LocationSection(controller: AppController) {
     val default by sharing.default.collectAsState()
     val overrides by sharing.circles.collectAsState()
     val allowed by sharing.allowed.collectAsState()
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     val lt = texts.location
     val on = default == ShareLevel.WhenNeeded
     fun set(to: Boolean) = sharing.answer(if (to) ShareLevel.WhenNeeded else ShareLevel.Off)

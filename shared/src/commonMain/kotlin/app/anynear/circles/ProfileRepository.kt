@@ -195,6 +195,19 @@ class ProfileRepository(private val store: KeyValueStore) {
         store.getString(DARK_MODE_KEY)?.let { name -> DarkMode.entries.firstOrNull { it.name == name } } ?: DarkMode.SYSTEM,
     )
 
+    private val _activeOrg = MutableStateFlow(store.getString(ACTIVE_ORG_KEY).orEmpty())
+
+    /**
+     * Which side this device shows (ADR 0130 §4): empty for private, otherwise the ID of an organisation. Kept per
+     * device and not shared: the phone may show the fire brigade while the computer shows private.
+     */
+    val activeOrg: StateFlow<String> = _activeOrg.asStateFlow()
+
+    fun setActiveOrg(org: String) {
+        store.putString(ACTIVE_ORG_KEY, org)
+        _activeOrg.value = org
+    }
+
     /** Light or dark, default like the phone. */
     val darkMode: StateFlow<DarkMode> = _darkMode.asStateFlow()
 
@@ -271,6 +284,7 @@ class ProfileRepository(private val store: KeyValueStore) {
         private const val BACKGROUND_HINT_KEY = "background_hint_postponed_until"
         private const val IMAGE_KEY = "own_image.v1"
         private const val DARK_MODE_KEY = "dark_mode"
+        private const val ACTIVE_ORG_KEY = "active_org"
         private const val SETUP_DONE_KEY = "setup_done"
         private const val NOTIFICATION_HINT_KEY = "notification_hint_postponed_until"
         private const val BLUETOOTH_HINT_KEY = "bluetooth_hint_postponed_until"

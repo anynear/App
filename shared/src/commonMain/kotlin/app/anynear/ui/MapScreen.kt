@@ -194,8 +194,8 @@ internal fun MapScreen(
     val mt = texts.map
     val now = rememberMinute()
     val scope = rememberCoroutineScope()
-    val people by controller.people.collectAsState()
-    val circles by controller.circles.collectAsState()
+    val people by controller.viewPeople.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     val outlines by produceState<Outlines?>(null) { value = Outlines.load() }
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(outlines) { if (outlines != null) loaded = true else { delay(4000); loaded = true } }
@@ -972,7 +972,7 @@ private fun MapRequests(controller: AppController, sharer: PlaceSharer, sharing:
 @Composable
 private fun Running(controller: AppController, sharer: PlaceSharer, people: List<Person>, now: Long) {
     val escort by sharer.escort.collectAsState()
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     val scope = rememberCoroutineScope()
     val mt = texts.map
     escort?.takeIf { it.untilMillis > now }?.let { e ->
@@ -1130,7 +1130,7 @@ internal fun ShareMyPlaceDialog(controller: AppController, conversation: Convers
     val mt = texts.map
     val sharer = controller.placeSharer ?: return onDismiss()
     val lifeSigns = controller.lifeSigns
-    val people by controller.people.collectAsState()
+    val people by controller.viewPeople.collectAsState()
     val messages by controller.messages.collectAsState()
     val scope = rememberCoroutineScope()
     var minutes by remember { mutableStateOf(60) }
@@ -1291,7 +1291,7 @@ private fun MyPlacesSection(controller: AppController, saved: app.anynear.locati
     // A place for a circle (ADR 0121 §21): set up once, everyone in the circle knows it.
     val circlePlaces = controller.circlePlaces
     val ofCircles by (circlePlaces?.all ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap()) }).collectAsState()
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     val usable = circles.filter { !it.removed }
     var forCircle by remember { mutableStateOf<String?>(null) }
     var editingCircle by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -1393,7 +1393,7 @@ internal fun LocationLevelRow(controller: AppController, name: String, circleId:
     val until by sharing.until.collectAsState()
     val paused by sharing.paused.collectAsState()
     val approved by sharing.approved.collectAsState()
-    val people by controller.people.collectAsState()
+    val people by controller.viewPeople.collectAsState()
     var choosing by remember { mutableStateOf(false) }
     // Read, so that the line follows every change.
     approved.size; until.size
@@ -1461,8 +1461,8 @@ internal fun WhoSeesMeScreen(controller: AppController, onBack: () -> Unit) {
     val source by sharing.source.collectAsState()
     val approved by sharing.approved.collectAsState()
     val allowed by sharing.allowed.collectAsState()
-    val circles by controller.circles.collectAsState()
-    val people by controller.people.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
+    val people by controller.viewPeople.collectAsState()
     val myDevice by controller.myDeviceId.collectAsState()
     val sharedAll by (controller.sharings?.all ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, app.anynear.anmp.core.PlaceSharing>()) }).collectAsState()
     val sharedLevels = sharedAll.values.filter { it.active }.associate { it.person to ShareLevel.ofWire(it.level) }

@@ -36,6 +36,8 @@ import app.anynear.anmp.core.AnmpLogin
 import app.anynear.anmp.core.LoginInfo
 import app.anynear.anmp.core.LoginLink
 import app.anynear.anmp.core.LoginResult
+import app.anynear.anmp.core.Organisation
+import app.anynear.anmp.core.AnmpLogin as CoreOrg
 import app.anynear.anmp.core.UpdateDemand
 import app.anynear.ui.daysBetween
 import app.anynear.anmp.core.RadioHost
@@ -909,6 +911,9 @@ class AppController(
     /** Our own requests not yet answered: „Anfrage gesendet“. */
     val sentRequests: StateFlow<List<SentRequest>> = _sentRequests.asStateFlow()
 
+    /** This long after linking, a device may still be catching up with what the other devices already know. */
+    private val CATCH_UP_MS = 10 * 60_000L
+
     private suspend fun refreshContactRequests() {
         val before = _contactRequests.value.map { it.person }.toSet()
         val now = runCatching { core.contactRequests() }.getOrNull() ?: return
@@ -919,7 +924,11 @@ class AppController(
         // that the conversation shows in „Nachrichten“ right away (an expired one ended without an answer).
         val at = Clock.System.now().toEpochMilliseconds()
         val sentNow = _sentRequests.value.map { it.person }.toSet()
-        sentBefore.filter { it.person !in sentNow && (it.until == 0L || it.until > at) }.forEach { r ->
+        // A device linked a moment ago still catches up with the person's other devices: requests from before it joined
+        // come and go in that time, and they were answered long ago. No line „… hat zugestimmt“ dated today for those.
+        val joined = core.ownDevices.value.firstOrNull { it.deviceId == _myDeviceId.value }?.added ?: 0L
+        val catchingUp = at - joined < CATCH_UP_MS
+        sentBefore.filter { it.person !in sentNow && (it.until == 0L || it.until > at) && !(catchingUp && it.ts < joined) }.forEach { r ->
             // A request over a contact link names the device, not the person: the line goes to the chat with the
             // person, which [people] knows one step after the core.
             scope.launch {
@@ -2839,6 +2848,7 @@ class AppController(
                 if (messageStore.markReadElsewhere(conversation, event.mids)) cancelNotification(conversation)
             }
             is CoreEvent.DevicesChanged -> onDevicesChanged(event)
+            is CoreEvent.OrganisationsChanged -> loadOrganisations()
             is CoreEvent.OwnData -> onOwnData(event)
             is CoreEvent.ProfileChanged -> onProfileChanged(event)
             is CoreEvent.Revoked -> removedHere()
@@ -4097,6 +4107,8 @@ class AppController(
         profile.markSetupDone()
         scope.launch {
             val circle = core.createCircle(name)
+            // Made in the view of an organisation, it belongs to it (ADR 0130 §4).
+            profile.activeOrg.value.takeIf { it.isNotEmpty() }?.let { core.assignToOrganisation(CoreOrg.ASSIGN_CIRCLE, circle.id, it); loadOrganisations() }
             circleRepository.select(circle.id)
             onCreated(circle.id)
         }
@@ -4788,6 +4800,137 @@ class AppController(
         _pendingLogin.value = null
     }
 
+    private val _organisations = MutableStateFlow<List<Organisation>>(emptyList())
+
+    /**
+     * The organisations this person is linked to (ADR 0130 §4), possibly several. The list is kept by the core and
+     * is there without a connection; [refreshOrganisations] only updates it.
+     */
+    val organisations: StateFlow<List<Organisation>> = _organisations
+
+    /** `c:<circle>` or `p:<person>` → organisation; what is not in it is private. From the core, known offline. */
+    private val orgAssign = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** The side this device shows: empty for private, otherwise the ID of an organisation of [organisations]. */
+    val activeOrg: StateFlow<String> = profile.activeOrg
+
+    fun setActiveOrg(org: String) = profile.setActiveOrg(org)
+
+    /** Reads organisations and sides as the core keeps them; needs no connection. */
+    private suspend fun loadOrganisations() {
+        _organisations.value = core.organisations().toList()
+        orgAssign.value = core.orgAssignments().associate { "${it.kind}:${it.id}" to it.org }
+        // The side shown must be one the person still has.
+        if (profile.activeOrg.value.isNotEmpty() && _organisations.value.none { it.org == profile.activeOrg.value }) profile.setActiveOrg("")
+    }
+
+    /** Reads the list as kept, then asks the organisations whether this person still is a member (needs a connection). */
+    fun refreshOrganisations() {
+        scope.launch {
+            loadOrganisations()
+            if (_organisations.value.isNotEmpty()) { core.refreshOrganisations(); loadOrganisations() }
+        }
+    }
+
+    /** Reads the sides at the start of the lists, without asking anyone. */
+    fun loadSides() { scope.launch { loadOrganisations() } }
+
+    private fun sideOfCircle(assign: Map<String, String>, circleId: String): String = assign["${CoreOrg.ASSIGN_CIRCLE}:$circleId"].orEmpty()
+
+    /**
+     * A contact is on the side it was put on. One never put anywhere is private when added as a contact, otherwise
+     * on the side of its circles if they all are on the same one.
+     */
+    private fun sideOfPerson(assign: Map<String, String>, p: Person, members: List<Member>): String {
+        p.deviceId?.let { assign["${CoreOrg.ASSIGN_PERSON}:$it"] }?.let { return it }
+        if (p.circleIds.isEmpty() || p.isIn(members, MemberDirectory.DIRECT_CONTACTS)) return ""
+        return p.circleIds.map { sideOfCircle(assign, it) }.distinct().singleOrNull().orEmpty()
+    }
+
+    private fun sideOfConversation(assign: Map<String, String>, c: Conversation, persons: List<Person>, members: List<Member>): String = when (c) {
+        is Conversation.Circle -> sideOfCircle(assign, c.circleId)
+        is Conversation.Direct -> persons.firstOrNull { it.peer == c.peer }?.let { sideOfPerson(assign, it, members) }.orEmpty()
+    }
+
+    /** Circles of the side shown ([activeOrg]); the lists use these, the rest of the app keeps seeing all. */
+    val viewCircles: StateFlow<List<Circle>> =
+        combine(circleRepository.circles, orgAssign, profile.activeOrg) { c, a, o -> c.filter { sideOfCircle(a, it.id) == o } }
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    val viewPeople: StateFlow<List<Person>> =
+        combine(people, orgAssign, profile.activeOrg, memberDirectory.members) { p, a, o, m -> p.filter { sideOfPerson(a, it, m) == o } }
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** Unread messages per side (key empty: private), so the switch shows where something waits. */
+    val sideUnread: StateFlow<Map<String, Int>> =
+        combine(chatList, people, orgAssign, memberDirectory.members) { list, p, a, m ->
+            list.groupBy { sideOfConversation(a, it.conversation, p, m) }.mapValues { (_, l) -> l.sumOf { it.unread } }
+        }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    val viewChatList: StateFlow<List<ChatListEntry>> =
+        combine(chatList, people, orgAssign, profile.activeOrg, memberDirectory.members) { list, p, a, o, m ->
+            list.filter { sideOfConversation(a, it.conversation, p, m) == o }
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    private fun sideOfChannel(assign: Map<String, String>, channelId: String): String = assign["${CoreOrg.ASSIGN_CHANNEL}:$channelId"].orEmpty()
+
+    fun sideOfChannel(channelId: String): String = sideOfChannel(orgAssign.value, channelId)
+
+    fun moveChannel(channelId: String, org: String) {
+        scope.launch { core.assignToOrganisation(CoreOrg.ASSIGN_CHANNEL, channelId, org); loadOrganisations() }
+    }
+
+    /** Shows the side [conversation] belongs to, e.g. after tapping its notification: the whole app follows. */
+    fun showSideOf(conversation: Conversation) =
+        showSide(sideOfConversation(orgAssign.value, conversation, people.value, memberDirectory.members.value))
+
+    fun showSideOfChannel(channelId: String) = showSide(sideOfChannel(channelId))
+
+    private fun showSide(org: String) {
+        if (org != profile.activeOrg.value && (org.isEmpty() || _organisations.value.any { it.org == org })) profile.setActiveOrg(org)
+    }
+
+    init {
+        alerts?.let { a ->
+            // Channels and alerts of the other sides are not listed; made or subscribed in a view, a channel belongs to it.
+            scope.launch {
+                combine(a.allChannels, orgAssign, profile.activeOrg) { list, assign, o -> list.filter { (if (it.curated) "" else sideOfChannel(assign, it.id)) != o }.mapTo(HashSet()) { it.id } }
+                    .collect { a.hideChannels(it) }
+            }
+            scope.launch { profile.activeOrg.collect { a.setOfficialOff(it.isNotEmpty()) } }
+            a.onChannelAdded = { id -> profile.activeOrg.value.takeIf { it.isNotEmpty() }?.let { moveChannel(id, it) } }
+        }
+    }
+
+    /** The side of a circle or of the person behind [peer], for its page. */
+    fun sideOfCircle(circleId: String): String = sideOfCircle(orgAssign.value, circleId)
+    fun sideOfPeer(peer: String): String =
+        people.value.firstOrNull { it.peer == peer }?.let { sideOfPerson(orgAssign.value, it, memberDirectory.members.value) }.orEmpty()
+
+    /** Puts a circle on the side of [org], or back to private with an empty one. */
+    fun moveCircle(circleId: String, org: String) {
+        scope.launch { core.assignToOrganisation(CoreOrg.ASSIGN_CIRCLE, circleId, org); loadOrganisations() }
+    }
+
+    fun movePeer(peer: String, org: String) {
+        val id = people.value.firstOrNull { it.peer == peer }?.deviceId ?: return
+        scope.launch { core.assignToOrganisation(CoreOrg.ASSIGN_PERSON, id, org); loadOrganisations() }
+    }
+
+    /** Leaves [org] after the device lock; `null` when done, otherwise the message to show. */
+    suspend fun leaveOrganisation(org: String): String? {
+        val r = core.leaveOrganisation(org)
+        log("org leave: ${r.status}")
+        loadOrganisations()
+        return when (r.status) {
+            LoginResult.OK, LoginResult.INVALID -> null
+            LoginResult.TOO_MANY -> texts.login.tooMany
+            LoginResult.NO_CHAIN -> texts.login.noChain
+            LoginResult.REJECTED -> texts.login.orgLeaveRejected
+            else -> texts.login.orgLeaveOffline
+        }
+    }
+
     /** Service, domain and the three numbers of a login; reads only. */
     suspend fun loginInfo(link: LoginLink): LoginInfo = core.loginInfo(link)
 
@@ -4802,7 +4945,7 @@ class AppController(
             LoginResult.OK -> null
             LoginResult.WRONG_NUMBER -> texts.login.wrongNumber
             LoginResult.EXPIRED -> texts.login.expired
-            LoginResult.REJECTED -> texts.login.rejected
+            LoginResult.REJECTED -> if (info.org.isEmpty()) texts.login.rejected else texts.login.orgRejected
             LoginResult.TOO_MANY -> texts.login.tooMany
             LoginResult.NO_CHAIN -> texts.login.noChain
             LoginResult.BAD_NAME -> texts.login.badName
@@ -5255,7 +5398,10 @@ class AppController(
 
     private suspend fun addContactFromLink(url: String, radioContact: ByteArray?): AddContactResult {
         val result = when (val r = core.addContact(url)) {
-            is CoreAddContactResult.Added -> AddContactResult.Added(r.contact.name, PeerId.device(r.contact.person))
+            is CoreAddContactResult.Added -> {
+                profile.activeOrg.value.takeIf { it.isNotEmpty() }?.let { core.assignToOrganisation(CoreOrg.ASSIGN_PERSON, r.contact.person, it); loadOrganisations() }
+                AddContactResult.Added(r.contact.name, PeerId.device(r.contact.person))
+            }
             is CoreAddContactResult.AlreadyKnown -> AddContactResult.AlreadyKnown(r.contact.name, PeerId.device(r.contact.person))
             is CoreAddContactResult.KeyMismatch -> return AddContactResult.KeyMismatch(r.name)
             CoreAddContactResult.Own -> return AddContactResult.Own

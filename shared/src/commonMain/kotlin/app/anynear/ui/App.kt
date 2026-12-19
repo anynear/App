@@ -40,6 +40,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
@@ -89,6 +93,7 @@ import kotlinx.coroutines.flow.StateFlow
 import app.anynear.app.DarkMode
 import androidx.compose.foundation.isSystemInDarkTheme
 import app.anynear.mesh.Conversation
+import app.anynear.mesh.PeerId
 import app.anynear.mesh.PublicChannel
 import app.anynear.mesh.LinkState
 
@@ -232,7 +237,32 @@ private fun MainScreen(controller: AppController) {
     val closeDetail: () -> Unit = { details = details.dropLast(1) }
     val openRequest by controller.openRequest.collectAsState()
     val openPublicRequest by controller.openPublicRequest.collectAsState()
-    val unread by controller.unreadCount.collectAsState()
+    // The whole app shows one side (ADR 0130 §4): the number at „Nachrichten“ counts that side, the own picture in the
+    // tab bar switches and counts what waits on the others.
+    val sideUnread by controller.sideUnread.collectAsState()
+    val activeSide by controller.activeOrg.collectAsState()
+    val organisations by controller.organisations.collectAsState()
+    val unread = sideUnread[activeSide] ?: 0
+    var switchingSide by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { controller.loadSides() }
+    val ownImage by controller.ownImage.collectAsState()
+    val ownNameShown by controller.ownName.collectAsState()
+    val ownDevice by controller.myDeviceId.collectAsState()
+    // Always there: the way to the own profile; with an organisation it switches the side first.
+    val sideItem = SideItem(
+        label = organisations.firstOrNull { it.org == activeSide }?.name?.ifBlank { null } ?: if (organisations.isEmpty()) texts.setup.tabProfile else ownNameShown.ifBlank { texts.login.sidePrivate },
+        unread = sideUnread.filterKeys { it != activeSide }.values.sum(),
+        // On the side of an organisation its picture, the same as in the sheet: the bar shows where one is.
+        avatar = {
+            if (activeSide.isEmpty() || organisations.none { it.org == activeSide }) PersonAvatar(controller, PeerId.device(ownDevice.orEmpty()), ownImage, 28.dp)
+            else PersonAvatar(controller, activeSide, isCircle = true, image = null, size = 28.dp)
+        },
+        onClick = { if (organisations.isEmpty()) showDetail(Detail.OwnProfile) else switchingSide = true },
+    )
+    if (switchingSide) {
+        // Another side means another set of circles and people: pages still open from the old one close.
+        SideSwitchSheet(controller, onDismiss = { switchingSide = false }, onOpenProfile = { showDetail(Detail.OwnProfile) }, onSwitched = { details = emptyList(); newMessage = false })
+    }
     val alerts = controller.alerts
     val alertsUnread by (alerts?.unreadCount ?: NoCount).collectAsState()
     val alertNotice by (alerts?.notice ?: NoNotice).collectAsState()
@@ -278,6 +308,8 @@ private fun MainScreen(controller: AppController) {
     // Notification tapped: straight into the conversation.
     LaunchedEffect(openRequest) {
         openRequest?.let {
+            // Tapped a notification of the other side: the app switches to it (ADR 0130 §4).
+            controller.showSideOf(it)
             openChat(it)
             controller.consumeOpenRequest()
         }
@@ -305,6 +337,8 @@ private fun MainScreen(controller: AppController) {
             // Check-ins (ADR 0083) are on the map (ADR 0121 §1), not in a channel.
             // Someone asks to see the place (ADR 0121 §26): the answer is given on the map.
             val place = it == app.anynear.location.PlaceSharer.ASK_CHANNEL
+            // An alert of a channel of the other side: the app switches to it (ADR 0130 §4).
+            if (!it.startsWith(LifeSigns.CHANNEL_PREFIX) && !place) controller.showSideOfChannel(it)
             tab = if (it.startsWith(LifeSigns.CHANNEL_PREFIX) || place) Tab.Map else Tab.Alerts
             open = null
             openPublic = null
@@ -426,7 +460,7 @@ private fun MainScreen(controller: AppController) {
     }) {
         val wide = maxWidth >= SIDEBAR_MIN_WIDTH
         Row(Modifier.fillMaxSize()) {
-            if (wide) SideBar(selected = tab, badges = badges, onSelect = selectTab)
+            if (wide) SideBar(selected = tab, badges = badges, side = sideItem, onSelect = selectTab)
             Box(Modifier.weight(1f).fillMaxHeight().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = MAX_CONTENT_WIDTH)) {
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbar) },
@@ -435,7 +469,7 @@ private fun MainScreen(controller: AppController) {
                     // messages, especially with large font. Back leads to the overview one came from.
                     bottomBar = {
                         if (!wide && shared == null && open == null && details.isEmpty() && !newMessage) {
-                            TabBar(selected = tab, badges = badges, onSelect = selectTab)
+                            TabBar(selected = tab, badges = badges, side = sideItem, onSelect = selectTab)
                         }
                     },
                 ) { padding ->
@@ -457,10 +491,12 @@ private fun MainScreen(controller: AppController) {
                             },
                     ) {
                         CompositionLocalProvider(
+                            LocalChannelSide provides { id -> SideRow(controller, channelId = id) },
                             LocalBelowHeader provides banner,
                             LocalHeaderStatus provides {
                                 // Calling the helpers is one tap away on every main page (ADR 0121 §13).
-                                SosHeaderButton(controller)
+                                // Only in the private profile (ADR 0130 §4): the helpers are private people, not the organisation.
+                                if (activeSide.isEmpty()) SosHeaderButton(controller)
                                 RadioHeaderStatus(controller, onClick = { if (details.lastOrNull() !is Detail.Connections) showDetail(Detail.Connections()) })
                             },
                             LocalHeaderMenu provides { MainMenu(controller, onOpen = openMenuTarget) },
@@ -691,19 +727,29 @@ private fun MainScreen(controller: AppController) {
  * of two each: the font stays as large as set, no word is hyphenated or cut off.
  */
 @Composable
-private fun TabBar(selected: Tab, badges: Map<Tab, Int>, onSelect: (Tab) -> Unit) {
-    val style = MaterialTheme.typography.labelMedium
+private fun TabBar(selected: Tab, badges: Map<Tab, Int>, side: SideItem? = null, onSelect: (Tab) -> Unit) {
+    // Small like in other messengers, so five entries fit in one row; the system font size still scales it.
+    val style = MaterialTheme.typography.labelSmall
     val measurer = rememberTextMeasurer()
     Surface(color = MaterialTheme.colorScheme.background) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         BoxWithConstraints(Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets)) {
             val widest = Tab.entries.maxOf { measurer.measure(it.title, style.copy(fontWeight = FontWeight.SemiBold)).size.width }
-            val fitsInOneRow = with(LocalDensity.current) { widest.toDp() + TAB_LABEL_PADDING * 2 } <= maxWidth / Tab.entries.size
-            val rows = if (fitsInOneRow) listOf(Tab.entries) else Tab.entries.chunked(2)
+            // With an organisation the own picture is a fifth entry (ADR 0130 §4); its name may be cut, the tabs' never.
+            val columns = Tab.entries.size + if (side != null) 1 else 0
+            // One row whenever the names fit, and always up to a moderately enlarged font (a name is then cut rather than
+            // the bar doubled); only a strongly enlarged system font gets two rows, so that nothing becomes unreadable.
+            val density = LocalDensity.current
+            val fitsInOneRow = density.fontScale <= 1.3f || with(density) { widest.toDp() + TAB_LABEL_PADDING * 2 } <= maxWidth / columns
+            val items: List<Tab?> = Tab.entries + listOfNotNull(side).map { null }
+            val rows = if (fitsInOneRow) listOf(items) else items.chunked(if (side != null) 3 else 2)
             Column(Modifier.fillMaxWidth().selectableGroup()) {
                 rows.forEach { row ->
                     Row(Modifier.fillMaxWidth()) {
-                        row.forEach { entry -> TabItem(entry, entry == selected, badges[entry] ?: 0, style) { onSelect(entry) } }
+                        row.forEach { entry ->
+                            if (entry != null) TabItem(entry, entry == selected, badges[entry] ?: 0, style) { onSelect(entry) }
+                            else side?.let { SideTabItem(it, style) }
+                        }
                     }
                 }
             }
@@ -711,14 +757,41 @@ private fun TabBar(selected: Tab, badges: Map<Tab, Int>, onSelect: (Tab) -> Unit
     }
 }
 
-private val TAB_LABEL_PADDING = 8.dp
+/** The own picture in the tab bar: shows which side is open and switches it ([SideSwitchSheet]). */
+private class SideItem(val label: String, val unread: Int, val avatar: @Composable () -> Unit, val onClick: () -> Unit)
+
+@Composable
+private fun RowScope.SideTabItem(side: SideItem, style: TextStyle) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier.weight(1f).heightIn(min = 80.dp)
+            .clickable(role = Role.Button, onClickLabel = texts.login.sideSwitchTitle, onClick = side.onClick)
+            .padding(horizontal = TAB_LABEL_PADDING, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+    ) {
+        Box(Modifier.size(width = 64.dp, height = 32.dp), contentAlignment = Alignment.Center) {
+            if (side.unread > 0) {
+                BadgedBox(badge = {
+                    Badge(containerColor = scheme.secondary, contentColor = scheme.onSecondary) { Text(if (side.unread > 99) "99+" else side.unread.toString()) }
+                }) { side.avatar() }
+            } else {
+                side.avatar()
+            }
+        }
+        Text(side.label, style = style, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.size(width = 28.dp, height = 3.dp))
+    }
+}
+
+private val TAB_LABEL_PADDING = 4.dp
 
 /** From this window width on the areas are a sidebar on the left instead of tabs at the bottom. */
 private val SIDEBAR_MIN_WIDTH = 860.dp
 
 /** Sidebar in wide windows: the same areas as the tabs, one below the other, with names. */
 @Composable
-private fun SideBar(selected: Tab, badges: Map<Tab, Int>, onSelect: (Tab) -> Unit) {
+private fun SideBar(selected: Tab, badges: Map<Tab, Int>, side: SideItem? = null, onSelect: (Tab) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Surface(color = scheme.surfaceContainer, modifier = Modifier.fillMaxHeight().width(SIDEBAR_WIDTH)) {
         Column(
@@ -750,6 +823,21 @@ private fun SideBar(selected: Tab, badges: Map<Tab, Int>, onSelect: (Tab) -> Uni
                         Badge(containerColor = scheme.secondary, contentColor = scheme.onSecondary, modifier = Modifier.clearAndSetSemantics {}) {
                             Text(if (count > 99) "99+" else count.toString())
                         }
+                    }
+                }
+            }
+            side?.let { item ->
+                Spacer(Modifier.weight(1f))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = texts.login.sideSwitchTitle, onClick = item.onClick).padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item.avatar()
+                    Text(item.label, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (item.unread > 0) {
+                        Badge(containerColor = scheme.secondary, contentColor = scheme.onSecondary) { Text(if (item.unread > 99) "99+" else item.unread.toString()) }
                     }
                 }
             }
@@ -801,6 +889,9 @@ private fun RowScope.TabItem(entry: Tab, selected: Boolean, unread: Int, style: 
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
         Box(Modifier.size(width = 28.dp, height = 3.dp).background(if (selected) scheme.secondary else Color.Transparent, CircleShape))
     }

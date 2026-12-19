@@ -5,6 +5,7 @@ import app.anynear.andp.AndpClient
 import app.anynear.andp.Relay
 import app.anynear.andp.networkId
 import app.anynear.anmp.core.AnmpCoreConfig
+import app.anynear.anmp.core.AnmpLogin
 import app.anynear.AppConfig
 import app.anynear.anmp.core.RelayConnector
 import app.anynear.anmp.core.platformConnector
@@ -27,10 +28,13 @@ object AppNet {
      */
     const val DEV_NETWORK_KEY = "atG0seQHRDwR_M2oXoaq8J-caAT7aDXGoI1mRkAnff0"
 
+    /** Where the sign-in services of organisations live (ADR 0130); development builds may point to a local one. */
+    private val ORG_ISSUER_BASE: String = CONFIGURED_ORG_ISSUER_BASE.ifEmpty { AnmpLogin.ORG_ISSUER_BASE }
+
     fun config(): AnmpCoreConfig =
         if (DEV) {
             val key = Key.parse(DEV_NETWORK_KEY)
-            AnmpCoreConfig(networkId(key), key, seedUrl = "https://$devRelayHost:9081")
+            AnmpCoreConfig(networkId(key), key, seedUrl = "https://$devRelayHost:9081", orgIssuerBase = ORG_ISSUER_BASE)
         } else {
             // Curated channels (ADR 0062 §7): only what is listed here counts as official.
             val base = AnmpCoreConfig.default(EMBEDDED_NET_LIST)
@@ -39,6 +43,7 @@ object AppNet {
                 // Detailed map (ADR 0121 §11); empty values leave it off.
                 mapSpace = AppConfig.MAP_SPACE, mapGrant = AppConfig.MAP_GRANT,
                 mapDataSpace = AppConfig.MAP_DATA_SPACE, mapDataGrant = AppConfig.MAP_DATA_GRANT,
+                orgIssuerBase = ORG_ISSUER_BASE,
             )
         }
 

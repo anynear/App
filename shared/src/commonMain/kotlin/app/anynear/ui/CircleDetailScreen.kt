@@ -132,6 +132,8 @@ internal fun CircleDetailScreen(
             // What this circle sees of my location (ADR 0121 §13).
             if (!isSupport) LocationLevelRow(controller, circle.name, circleId = circle.id)
 
+            if (!isSupport) SideRow(controller, circleId = circle.id)
+
             AppSection(
                 texts.people.members,
                 footer = if (members.isEmpty()) texts.people.noMembersYet else null,

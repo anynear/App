@@ -30,7 +30,7 @@ import app.anynear.i18n.texts
  */
 @Composable
 internal fun CirclesScreen(controller: AppController, onOpenCircle: (String) -> Unit, onOpenChat: (Conversation) -> Unit) {
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     // Recompute as soon as someone signs in.
     val circleMembers by controller.circleMembers.collectAsState()
     val internetOnly by controller.internetOnlyCircles.collectAsState()

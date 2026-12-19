@@ -60,7 +60,7 @@ internal fun FilesScreen(
     onOpenPasswords: () -> Unit,
     onOpenFile: (fileId: String, circleId: String?) -> Unit = { _, _ -> },
 ) {
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     val support by controller.supportPeer.collectAsState()
     var query by remember { mutableStateOf("") }
     // „Mehr Speicher“: subscription plans and registering interest (ADR 0076).
@@ -133,7 +133,7 @@ private class SearchPlace(val title: String, val circleId: String?, val store: P
  */
 @Composable
 private fun SearchAllResults(controller: AppController, query: String, onOpenFile: (String, String?) -> Unit) {
-    val circles by controller.circles.collectAsState()
+    val circles by controller.viewCircles.collectAsState()
     val byCircle by (controller.circleFiles?.byCircle ?: NoCircleFiles).collectAsState()
     val personal by (controller.personalFiles?.list ?: NoFiles).collectAsState()
     val readVersion by (controller.docReading?.version ?: NoVersion).collectAsState()

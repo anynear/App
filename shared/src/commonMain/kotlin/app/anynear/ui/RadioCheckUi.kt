@@ -33,7 +33,7 @@ import app.anynear.mesh.radioNumberLabel
 internal fun RadioCheckPersonSection(controller: AppController, peer: String, name: String) {
     val paired by controller.pairedDevice.collectAsState()
     val messages by controller.messages.collectAsState()
-    val people by controller.people.collectAsState()
+    val people by controller.viewPeople.collectAsState()
     if (paired == null) return
     val radios = remember(messages, people, peer) { controller.knownRadios(peer) }
     if (radios.isEmpty()) {
@@ -67,7 +67,7 @@ private fun RadioCheckBlock(controller: AppController, nodes: List<Int>, group: 
     val runningGroups by controller.radioChecks.runningGroups.collectAsState()
     val groupStarts by controller.radioChecks.groupStarts.collectAsState()
     val messages by controller.messages.collectAsState()
-    val people by controller.people.collectAsState()
+    val people by controller.viewPeople.collectAsState()
     // Names of the users per radio search the history; only anew when something changes.
     val labels = remember(nodes, messages, people) { nodes.associateWith { radioLabel(controller, it) } }
     var details by remember { mutableStateOf<RadioCheckResult?>(null) }
